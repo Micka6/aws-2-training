@@ -1,0 +1,222 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: >
+  Sample CloudFormation template demonstrating integration between:
+  - S3 bucket (event source)
+  - Lambda producer (sends S3 events to SQS)
+  - SQS queue (message buffer)
+  - Lambda consumer (processes messages from SQS)
+
+# ==========================================================
+# PARAMETERS SECTION
+# ==========================================================
+Parameters:
+  # Producer Lambda (triggered by S3)
+  FunctionName:
+    Description: "Producer Lambda Function Name"
+    Type: String
+    Default: "fnS3LambdaCfn"
+
+  S3Bucket:
+    Description: "S3 Bucket where Lambda code zip files are stored"
+    Type: String
+    Default: "jdm-trn-cfn-scripts"
+
+  LambdaZipFile:
+    Description: "Name of the producer Lambda zip file (in S3)"
+    Type: String
+    Default: "s3_lambda-v0.zip"
+
+  LambdaHandler:
+    Description: "Producer Lambda handler (module.function)"
+    Type: String
+    Default: "s3_lambda.lambda_handler"
+
+  # Consumer Lambda (triggered by SQS)
+  consumerFunctionName:
+    Description: "Consumer Lambda Function Name"
+    Type: String
+    Default: "fnConsumerLambdaCfn"
+
+  consumerLambdaZipFile:
+    Description: "Name of the consumer Lambda zip file (in S3)"
+    Type: String
+    Default: "consumer_lambda-v0.zip"
+
+  consumerLambdaHandler:
+    Description: "Consumer Lambda handler (module.function)"
+    Type: String
+    Default: "consumer_lambda.lambda_handler"
+
+  # S3 and SQS Configuration
+  s3BucketToMonitor:
+    Description: "The S3 bucket that will trigger the producer Lambda"
+    Type: String
+    Default: "jdm-trn-s3lambda-int"
+
+  queueName:
+    Description: "SQS Queue Name for S3 events"
+    Type: String
+    Default: "s3EventsQueueCfn"
+
+# ==========================================================
+# RESOURCES SECTION
+# ==========================================================
+Resources:
+  # ----------------------------------------------------------
+  # SQS Queues (Primary Queue + Dead Letter Queue)
+  # ----------------------------------------------------------
+  primaryQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Ref queueName
+      VisibilityTimeout: 120 # Allow 2 minutes for message processing
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt deadLetterQueue.Arn
+        maxReceiveCount: 3 # After 3 failed receives, move to DLQ
+
+  deadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # Add stack name to avoid name conflicts across deployments
+      QueueName: !Join ["-", [!Ref queueName, "DLQ", !Ref "AWS::StackName"]]
+      VisibilityTimeout: 120
+
+  # ----------------------------------------------------------
+  # PRODUCER LAMBDA (Triggered by S3)
+  # ----------------------------------------------------------
+  LambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref FunctionName
+      Description: "Producer Lambda - triggered by S3 to send messages to SQS"
+      Code:
+        S3Bucket: !Ref S3Bucket
+        S3Key: !Join ["/", ["lambda", !Ref LambdaZipFile]]
+      Handler: !Ref LambdaHandler
+      Role: !GetAtt LambdaFunctionRole.Arn
+      Runtime: python3.12
+      Timeout: 60
+      Environment:
+        Variables:
+          # Environment variable so Lambda can send messages to this SQS queue
+          QUEUE_URL: !GetAtt primaryQueue.QueueUrl
+
+  # IAM Role for Producer Lambda
+  LambdaFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Join ["-", [!Ref FunctionName, "lambda", "role"]]
+      Description: !Join [" ", ["IAM Role for", !Ref FunctionName]]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Policies:
+        - PolicyName: !Join ["-", [!Ref FunctionName, "execution", "policy"]]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Allow writing logs to CloudWatch
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: "arn:aws:logs:*:*:*"
+
+              # Allow sending messages to SQS
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt primaryQueue.Arn
+
+  # ----------------------------------------------------------
+  # CONSUMER LAMBDA (Triggered by SQS)
+  # ----------------------------------------------------------
+  consumerLambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref consumerFunctionName
+      Description: "Consumer Lambda - processes messages from SQS"
+      Code:
+        S3Bucket: !Ref S3Bucket
+        S3Key: !Join ["/", ["lambda", !Ref consumerLambdaZipFile]]
+      Handler: !Ref consumerLambdaHandler
+      Role: !GetAtt consumerLambdaFunctionRole.Arn
+      Runtime: python3.12
+      Timeout: 60
+
+  # IAM Role for Consumer Lambda
+  consumerLambdaFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Join ["-", [!Ref consumerFunctionName, "lambda", "role"]]
+      Description: !Join [" ", ["IAM Role for", !Ref consumerFunctionName]]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Policies:
+        - PolicyName:
+            !Join ["-", [!Ref consumerFunctionName, "execution", "policy"]]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Allow CloudWatch logging
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: "arn:aws:logs:*:*:*"
+
+              # Allow reading/deleting messages from SQS
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt primaryQueue.Arn
+
+  # ----------------------------------------------------------
+  # EVENT SOURCE MAPPING (Connect SQS → Consumer Lambda)
+  # ----------------------------------------------------------
+  consumerEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      BatchSize: 5 # Process 5 messages per batch
+      Enabled: true
+      EventSourceArn: !GetAtt primaryQueue.Arn
+      FunctionName: !Ref consumerLambdaFunction
+
+  # ----------------------------------------------------------
+  # S3 BUCKET + TRIGGER CONFIGURATION
+  # ----------------------------------------------------------
+  S3BucketToMonitorResource:
+    Type: AWS::S3::Bucket
+    DependsOn: s3LambdaInvokePermission
+    Properties:
+      BucketName: !Ref s3BucketToMonitor
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: "s3:ObjectCreated:*" # Trigger on all object creations
+            Function: !GetAtt LambdaFunction.Arn
+
+  # Permission for S3 to invoke Producer Lambda
+  s3LambdaInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: "lambda:InvokeFunction"
+      FunctionName: !GetAtt LambdaFunction.Arn
+      Principal: "s3.amazonaws.com"
+      SourceAccount: !Ref "AWS::AccountId"
+      SourceArn: !Join ["", ["arn:aws:s3:::", !Ref s3BucketToMonitor]]

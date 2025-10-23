@@ -1,0 +1,91 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: "Lambda Function with an IAM Basic Execution Role Template:"
+
+Parameters:
+  FunctionName:
+    Description: "Lambda Function Name"
+    Type: String
+
+  S3Bucket:
+    Description: "S3 Bucket where the code is located"
+    Type: String
+
+  lambdaZipFile:
+    Description: "Name of the lambda function zip file"
+    Type: String
+
+  functionDescription:
+    Description: "Lambda Function Description:"
+    Type: String
+
+  functionHandler:
+    Description: "Lambda Function Handler Name"
+    Type: String
+
+Resources:
+  LambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        S3Bucket: !Ref S3Bucket
+        S3Key: !Join ["/", ["lambda", !Ref lambdaZipFile]]
+      Description: !Ref functionDescription
+      FunctionName: !Ref FunctionName
+      Handler: !Ref functionHandler
+      Role: !GetAtt LambdaFunctionRole.Arn
+      Runtime: "python3.12"
+      Timeout: 60
+
+  LambdaFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service:
+                - "lambda.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+
+      Description:
+        !Join [
+          "-",
+          ["IAM", "Role", "for", !Ref FunctionName, "lambda", "function"],
+        ]
+
+      Policies:
+        - PolicyName: !Join ["-", [!Ref FunctionName, "execution", "policy"]]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: "Allow"
+                Action:
+                  - "logs:CreateLogGroup"
+                Resource:
+                  - "arn:aws:logs:*:*:*"
+              - Effect: "Allow"
+                Action:
+                  - "logs:CreateLogStream"
+                  - "logs:PutLogEvents"
+                Resource:
+                  - !Join [
+                      "",
+                      [
+                        "arn:aws:logs:*:*:log-group:/aws/lambda/",
+                        !Ref FunctionName,
+                        ":*",
+                      ],
+                    ]
+
+      RoleName: !Join ["-", [!Ref FunctionName, "lambda", "role"]]
+
+Outputs:
+  IAMRole:
+    Description: "The Lambda Function IAM Role ARN"
+    Value: !Ref LambdaFunctionRole
+
+  FunctionArn:
+    Description: "The Lambda Function ARN"
+    Value: !GetAtt LambdaFunction.Arn

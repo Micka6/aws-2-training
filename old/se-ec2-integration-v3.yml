@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: "S3 to EC2 Integration Sample"
+
+Parameters:
+  s3BucketName:
+    Type: String
+    Description: "The S3 Bucket Name"
+    Default: "jdm-trn-s3-ec2-integration"
+  instanceType:
+    Description: "EC2 Instance Type"
+    Type: String
+    Default: "t3.micro"
+    AllowedValues:
+      - "t3.micro"
+      - "t3.small"
+  keyPairName:
+    Description: "EC2 keyPairName"
+    Type: String
+    Default: "aws-trn-2025"
+
+Resources:
+  myS3bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref s3BucketName
+
+  ec2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      BlockDeviceMappings:
+        - DeviceName: "/dev/sda1"
+          Ebs:
+            VolumeSize: 8
+      ImageId: "ami-0341d95f75f311023"
+      InstanceType: !Ref instanceType
+      KeyName: !Ref keyPairName
+      SecurityGroupIds:
+        - !GetAtt ec2SecurityGroup.GroupId
+
+  ec2SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "CFN Linux Server Security Group" # Required
+      GroupName: "cfnLinuxSecGroup"
+      SecurityGroupEgress:
+        - CidrIp: "0.0.0.0/0"
+          Description: "Allow all outbound"
+          FromPort: "-1"
+          IpProtocol: "-1" #Specify all protocols
+          ToPort: "-1"
+      SecurityGroupIngress:
+        # - CidrIp: "0.0.0.0/0"
+        #   Description: "Allow HTTP"
+        #   FromPort: "80"
+        #   IpProtocol: "tcp"
+        #   ToPort: "80"
+        - CidrIp: "0.0.0.0/0"
+          Description: "Allow SSH"
+          FromPort: "22"
+          IpProtocol: "tcp"
+          ToPort: "22"
+      VpcId: "vpc-0a2774a7ea1afd489"
+
+  s3Ec2Role:
+    Type: AWS::IAM::Role
+    DependsOn: myS3bucket #only create the role after the s3 bycjet has been created
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service:
+                - "ec2.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+
+      Description: "S3 to EC2 Integration using CFN"
+      Policies:
+        - PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: "Allow"
+                Action:
+                  - "s3:GetObject"
+                  - "s3:ListBucket"
+                  - "s3:PutObject"
+                Resources:
+                  - !GetAtt myS3bucket.Arn
+                  - !Join ["", [!GetAtt myS3bucket.Arn, "/*"]]
+          PolicyName: "S3Ec2Policy"
+      RoleName: "S3Ec2RoleCfn"

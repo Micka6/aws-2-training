@@ -1,0 +1,30 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: "My Lambda Application"
+
+Resources:
+  lambdaApp1:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: "https://jdm-trn-cfn-scripts.s3.us-east-1.amazonaws.com/template/lambda-function.yml" # Required
+      Parameters:
+        FunctionName: fnTestTemplateCfn
+        S3Bucket: "jdm-trn-cfn-scripts"
+        lambdaZipFile: fn_card_list_cfn-v3.zip
+        functionDescription: "Card List Lambda Function Name"
+        functionHandler: "fn_card_list_cfn.lambda_handler"
+
+  cardDatabaseTablePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: "test_nested_policy_cfn" # Required
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Action:
+              - "dynamodb:PutItem"
+              - "dynamodb:Scan"
+              - "dynamodb:UpdateItem"
+            Resource: "arn:aws:dynamodb:us-east-1:989088055023:table/card_account"
+      Roles:
+        - !GetAtt lambdaApp1.Outputs.IAMRole

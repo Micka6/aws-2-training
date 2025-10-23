@@ -1,0 +1,77 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: "Sample Lambda Function using CFN"
+
+Parameters:
+  FunctionName:
+    Description: "Lambda Function Name"
+    Type: String
+    Default: "fnHelloWorldCfn"
+
+  S3Bucket:
+    Description: "S3 Bucket where the code is located"
+    Type: String
+    Default: "jdm-trn-cfn-scripts"
+
+  lambdaZipFile:
+    Description: "Name of the lambda function zip file"
+    Type: String
+    Default: "fnHello-v0.zip"
+
+Resources:
+  LambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        S3Bucket: !Ref S3Bucket
+        S3Key: !Join ["/", ["lambda", !Ref lambdaZipFile]]
+      Description: "Sample Lambda using CFN"
+      FunctionName: !Ref FunctionName
+      Handler: "fnHello.handler"
+      Role: !GetAtt LambdaFunctionRole.Arn
+      Runtime: "python3.12"
+      Timeout: 60
+
+  LambdaFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service:
+                - "lambda.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+
+      Description:
+        !Join [
+          "-",
+          ["IAM", "Role", "for", !Ref FunctionName, "lambda", "function"],
+        ]
+
+      Policies:
+        - PolicyName: !Join ["-", [!Ref FunctionName, "execution", "policy"]]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: "Allow"
+                Action:
+                  - "logs:CreateLogGroup"
+                Resource:
+                  - "arn:aws:logs:*:*:*"
+              - Effect: "Allow"
+                Action:
+                  - "logs:CreateLogStream"
+                  - "logs:PutLogEvents"
+                Resource:
+                  - !Join [
+                      "",
+                      [
+                        "arn:aws:logs:*:*:log-group:/aws/lambda/",
+                        !Ref FunctionName,
+                        ":*",
+                      ],
+                    ]
+
+      RoleName: !Join ["-", [!Ref FunctionName, "lambda", "role"]]

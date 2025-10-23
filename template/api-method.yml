@@ -1,0 +1,67 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: "Reusable API Gateway Method + Lambda Integration Stack"
+
+Parameters:
+  RestApiId:
+    Type: String
+    Description: "API Gateway Rest API ID"
+
+  ParentId:
+    Type: String
+    Description: "Parent Resource ID (use Root ID if first level)"
+
+  ResourcePathPart:
+    Type: String
+    Description: "API Resource path part (e.g. list, register, etc)"
+
+  HttpMethod:
+    Type: String
+    Description: "HTTP method for the API (e.g. GET or POST)"
+
+  LambdaArn:
+    Type: String
+    Description: "Lambda Function ARN"
+
+Resources:
+  ApiResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref RestApiId
+      ParentId: !Ref ParentId
+      PathPart: !Ref ResourcePathPart
+
+  ApiMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref RestApiId
+      ResourceId: !Ref ApiResource
+      AuthorizationType: NONE
+      ApiKeyRequired: false
+      HttpMethod: !Ref HttpMethod
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub >
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${LambdaArn}/invocations
+
+  ApiLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LambdaArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub >
+        arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApiId}/*
+
+Outputs:
+  ResourceId:
+    Description: "API Resource ID"
+    Value: !Ref ApiResource
+    Export:
+      Name: !Sub "${AWS::StackName}-ResourceId"
+
+  MethodId:
+    Description: "API Method ID"
+    Value: !Ref ApiMethod
+    Export:
+      Name: !Sub "${AWS::StackName}-MethodId"

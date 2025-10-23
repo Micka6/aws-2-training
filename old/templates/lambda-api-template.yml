@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: >
+  CloudFormation Template:
+  Creates a simple REST API Gateway integrated with a Lambda function.
+  - Lambda responds to GET /hello
+  - API Gateway triggers Lambda through AWS_PROXY integration
+
+# ============================================================
+# PARAMETERS
+# These allow customization without modifying the template itself.
+# ============================================================
+Parameters:
+  restApiName:
+    Description: "The name of our REST API"
+    Type: String
+    Default: "restApiSampleCfn"
+
+  lambdaS3Bucket:
+    Description: "S3 Bucket where Lambda code is stored"
+    Type: String
+    Default: "jdm-trn-cfn-scripts"
+
+  helloFunctionName:
+    Description: "Lambda Function Name"
+    Type: String
+    Default: "fnHelloApiCfn"
+
+  helloLambdaZipFile:
+    Description: "Lambda deployment zip file name (stored in S3 under /lambda)"
+    Type: String
+    Default: "hello_lambda-v0.zip"
+
+  helloLambdaHandler:
+    Description: "Handler function inside the Lambda zip"
+    Type: String
+    Default: "hello_lambda.lambda_handler"
+
+# ============================================================
+# RESOURCES
+# These are the actual AWS components CloudFormation will create.
+# ============================================================
+Resources:
+  # ------------------------------------------------------------
+  # 1. REST API DEFINITION
+  # ------------------------------------------------------------
+  restApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Ref restApiName
+      Description: "Sample REST API using CloudFormation"
+
+  # ------------------------------------------------------------
+  # 2. /hello RESOURCE under the root path of the API
+  # ------------------------------------------------------------
+  restApiResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref restApi # Attach to our API
+      ParentId: !GetAtt restApi.RootResourceId # Add under root
+      PathPart: hello # Creates /hello path
+
+  # ------------------------------------------------------------
+  # 3. Lambda FUNCTION Definition
+  # ------------------------------------------------------------
+  helloLambdaFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref helloFunctionName
+      Description: "Hello Lambda Function using CFN"
+      Handler: !Ref helloLambdaHandler
+      Runtime: "python3.12"
+      Timeout: 60
+      Role: !GetAtt helloLambdaFunctionRole.Arn
+      Code:
+        S3Bucket: !Ref lambdaS3Bucket
+        S3Key: !Join ["/", ["lambda", !Ref helloLambdaZipFile]]
+
+  # ------------------------------------------------------------
+  # 4. IAM ROLE for Lambda Execution
+  # ------------------------------------------------------------
+  helloLambdaFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Join ["-", [!Ref helloFunctionName, "lambda-role"]]
+      Description: !Join [" ", ["IAM Role for", !Ref helloFunctionName]]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - "lambda.amazonaws.com"
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: !Join ["-", [!Ref helloFunctionName, "execution-policy"]]
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Allow Lambda to write to CloudWatch Logs
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: "arn:aws:logs:*:*:*"
+
+  # ------------------------------------------------------------
+  # 5. API Gateway METHOD: GET /hello
+  # ------------------------------------------------------------
+  helloRestMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref restApi
+      ResourceId: !Ref restApiResource
+      HttpMethod: "GET"
+      AuthorizationType: "NONE"
+      ApiKeyRequired: false
+      Integration:
+        # Use AWS_PROXY to directly forward the request to Lambda
+        Type: "AWS_PROXY"
+        IntegrationHttpMethod: "POST" # Always POST when invoking Lambda
+        Uri: !Join
+          - ""
+          - [
+              "arn:aws:apigateway:",
+              !Ref "AWS::Region",
+              ":lambda:path/2015-03-31/functions/",
+              !GetAtt helloLambdaFunction.Arn,
+              "/invocations",
+            ]
+
+  # ------------------------------------------------------------
+  # 6. API Gateway DEPLOYMENT and STAGE
+  # ------------------------------------------------------------
+  restApiStageDeployment:
+    Type: AWS::ApiGateway::Deployment
+    Properties:
+      RestApiId: !Ref restApi
+    DependsOn:
+      - helloRestMethod # Ensure method is created before deployment
+
+  restApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      StageName: "dev"
+      RestApiId: !Ref restApi
+      DeploymentId: !Ref restApiStageDeployment
+      Description: "Development Stage"
+      MethodSettings:
+        - ResourcePath: "/hello"
+          HttpMethod: "GET"
+          LoggingLevel: "INFO"
+          DataTraceEnabled: false
+
+  # ------------------------------------------------------------
+  # 7. Lambda Permission for API Gateway Invocation
+  # ------------------------------------------------------------
+  restApiLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: "lambda:InvokeFunction"
+      FunctionName: !GetAtt helloLambdaFunction.Arn
+      Principal: "apigateway.amazonaws.com"
+      SourceArn: !Join
+        - ""
+        - [
+            "arn:aws:execute-api:",
+            !Ref "AWS::Region",
+            ":",
+            !Ref "AWS::AccountId",
+            ":",
+            !Ref restApi,
+            "/*",
+          ]
